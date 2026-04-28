@@ -1,0 +1,67 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb~
+
+# ML model artifacts (large binaries — use Git LFS or S3)
+models/saved/*.pkl
+models/saved/*.keras
+models/saved/*.h5
+models/saved/*.pt
+models/saved/*.pth
+*.onnx
+
+# Data (never commit real health data)
+data/raw/
+data/processed/
+data/synthetic/*.csv
+data/synthetic/metadata.json
+
+# Environment variables & secrets
+.env
+.env.*
+secrets.yaml
+*.pem
+*.key
+
+# AWS
+.aws/
+aws_credentials
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Coverage
+.coverage
+coverage.xml
+htmlcov/
+
+# pytest cache
+.pytest_cache/

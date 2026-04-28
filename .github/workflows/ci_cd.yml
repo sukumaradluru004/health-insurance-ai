@@ -1,0 +1,150 @@
+name: Health Insurance AI — CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ──────────────────────────────────────────────
+  # 1. Lint & Code Quality
+  # ──────────────────────────────────────────────
+  lint:
+    name: Lint & Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install linting tools
+        run: pip install flake8 black isort
+
+      - name: Run Black (formatting check)
+        run: black --check src/ tests/
+
+      - name: Run isort (import order check)
+        run: isort --check-only src/ tests/
+
+      - name: Run Flake8
+        run: flake8 src/ tests/ --max-line-length=120
+
+  # ──────────────────────────────────────────────
+  # 2. Unit Tests
+  # ──────────────────────────────────────────────
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate synthetic data
+        run: python src/ingestion/generate_synthetic_data.py
+
+      - name: Run tests with coverage
+        run: pytest tests/ -v --cov=src --cov-report=xml --cov-report=term-missing
+
+      - name: Upload coverage report
+        uses: codecov/codecov-action@v4
+        with:
+          file: ./coverage.xml
+
+  # ──────────────────────────────────────────────
+  # 3. Model Training Smoke Test
+  # ──────────────────────────────────────────────
+  model-smoke:
+    name: Model Training Smoke Test
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate data & run fraud model
+        run: |
+          python src/ingestion/generate_synthetic_data.py
+          python src/models/fraud_detection.py
+
+      - name: Run claim approval model
+        run: python src/models/claim_approval.py
+
+  # ──────────────────────────────────────────────
+  # 4. Docker Build
+  # ──────────────────────────────────────────────
+  docker:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    needs: model-smoke
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t health-insurance-ai:${{ github.sha }} .
+
+      - name: Test container starts
+        run: |
+          docker run -d --name test-api -p 8000:8000 health-insurance-ai:${{ github.sha }}
+          sleep 5
+          curl --fail http://localhost:8000/health || exit 1
+          docker stop test-api
+
+  # ──────────────────────────────────────────────
+  # 5. Deploy (main branch only)
+  # ──────────────────────────────────────────────
+  deploy:
+    name: Deploy to AWS SageMaker
+    runs-on: ubuntu-latest
+    needs: docker
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id    : ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region           : us-east-1
+
+      - name: Push image to ECR
+        run: |
+          aws ecr get-login-password --region us-east-1 | \
+            docker login --username AWS --password-stdin \
+            ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com
+          docker tag health-insurance-ai:${{ github.sha }} \
+            ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/health-insurance-ai:latest
+          docker push \
+            ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.us-east-1.amazonaws.com/health-insurance-ai:latest
+
+      - name: Deploy to SageMaker
+        run: |
+          echo "Deploying model endpoint to SageMaker..."
+          # aws sagemaker update-endpoint --endpoint-name health-insurance-prod ...
+          echo "Deployment triggered."
